@@ -226,11 +226,11 @@ a{color:inherit}
       <div class="top"><i></i><i></i><i></i><span class="file" id="file">career.e2e.spec.ts</span><span class="rec" id="tc">00:00</span><button id="pp" type="button" aria-label="Play trailer"><span class="ic"></span><span class="lbl">Play</span></button></div>
       <div class="media">
       <div class="screen" id="screen">
-        <video data-k="isik" muted playsinline preload="auto" src="media/isik.mp4"></video>
-        <video data-k="aselsan" muted playsinline preload="metadata" src="media/aselsan.mp4"></video>
-        <video data-k="pictor" muted playsinline preload="metadata" src="media/pictor.mp4"></video>
-        <video data-k="aiesec" muted playsinline preload="metadata" src="media/aiesec.mp4"></video>
-        <video data-k="lely" muted playsinline preload="metadata" src="media/lely.mp4"></video>
+        <video data-k="isik" muted playsinline webkit-playsinline disablepictureinpicture preload="auto" src="media/isik.mp4"></video>
+        <video data-k="aselsan" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/aselsan.mp4"></video>
+        <video data-k="pictor" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/pictor.mp4"></video>
+        <video data-k="aiesec" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/aiesec.mp4"></video>
+        <video data-k="lely" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/lely.mp4"></video>
         <div class="shade"></div>
         <div class="vh"><h2><b id="vtitle"></b></h2><span class="tagx" id="vtag"></span></div>
         <div class="card" id="card"><div class="yr" id="cyr"></div><div class="ct" id="cct"></div><h2 id="ch"></h2><p id="cp"></p></div>
@@ -337,6 +337,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clamp = v => Math.max(0, Math.min(1, v));
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Phones and tablets don't repaint a video that is only seeked, so there each chapter plays for real.
+const PLAYMODE = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
 /* ---------- live duration at Lely ---------- */
 const now = new Date();
@@ -432,6 +434,16 @@ function render(){
   const vb = b.t === 'vid' ? b : (B.slice(i).find(x => x.t === 'vid') || [...B].reverse().find(x => x.t === 'vid'));
   setVideo(vb.k); const o = vids[vb.k];
   o.target = b.t === 'vid' ? q * (dur(o) - .04) : (vb.a > b.a ? 0 : dur(o) - .04);
+  let vq = q;                                     // progress that drives the overlays
+  if (PLAYMODE) {
+    if (b.t === 'vid') {
+      if (o.v.paused && !o.v.ended) { const p = o.v.play(); if (p) p.catch(() => {}); }
+      vq = clamp(o.v.currentTime / dur(o));
+    } else {
+      if (!o.v.paused) o.v.pause();
+      if (vb.a > b.a && o.v.currentTime > .05 && !o.v.seeking) o.v.currentTime = 0;   // rewind the next clip while its title card shows
+    }
+  }
 
   if (b.t === 'card') {
     showCard(i);
@@ -442,11 +454,11 @@ function render(){
     $('file').textContent = `${b.s}.spec.ts — title card`; $('tc').textContent = b.yr; $('mright').textContent = b.s;
   } else {
     showInfo(i); card.style.setProperty('--wipe', 1);
-    screen.style.setProperty('--hd', clamp(q * 6).toFixed(3));
-    screen.style.setProperty('--ov', clamp(q * 5).toFixed(3));
-    ov.style.setProperty('--t', q.toFixed(4));
+    screen.style.setProperty('--hd', clamp(vq * 6).toFixed(3));
+    screen.style.setProperty('--ov', clamp(vq * 5).toFixed(3));
+    ov.style.setProperty('--t', vq.toFixed(4));
     $('file').textContent = `${b.s}.spec.ts — media/${b.k}.mp4`;
-    $('tc').textContent = `${fmt(q * dur(o))} / ${fmt(dur(o))}`; $('mright').textContent = b.tag;
+    $('tc').textContent = `${fmt(vq * dur(o))} / ${fmt(dur(o))}`; $('mright').textContent = b.tag;
   }
 
   const fin = $('s8').getBoundingClientRect().top < H * .55;
@@ -463,6 +475,7 @@ function render(){
 /* ---------- scroll scrubbing (eases each video toward the frame for this scroll position) ---------- */
 function scrubLoop(){
   const o = vids[activeVid];
+  if (PLAYMODE) { if (o && (!o.v.paused || (B[beatNow].t === 'vid' && !o.v.ended))) req(); requestAnimationFrame(scrubLoop); return; }   // keep overlays in step with the playing clip
   if (o && !(auto.on && !o.v.paused) && o.v.readyState >= 1) {
     o.cur += (o.target - o.cur) * .22;
     if (Math.abs(o.v.currentTime - o.cur) > 1/40 && !o.v.seeking) o.v.currentTime = o.cur;
@@ -540,7 +553,7 @@ let queued = false;
 const req = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } };
 addEventListener('scroll', req, {passive:true}); addEventListener('resize', req);
 // iPhone/iPad paint seeked frames only after one play: unlock on first touch
-addEventListener('touchstart', () => Object.values(vids).forEach(o => { if (!auto.on) { const p = o.v.play(); if (p) p.then(() => { if (!auto.on) o.v.pause(); }).catch(() => {}); } }), {once:true, passive:true});
+if (!PLAYMODE) addEventListener('touchstart', () => Object.values(vids).forEach(o => { if (!auto.on) { const p = o.v.play(); if (p) p.then(() => { if (!auto.on) o.v.pause(); }).catch(() => {}); } }), {once:true, passive:true});
 
 /* ---------- hero: live log, role rotator, tools marquee, pointer parallax ---------- */
 const lines = [
@@ -617,6 +630,7 @@ document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click'
   setTimeout(() => b.textContent = 'Copy', 1800);
 }));
 
+if (PLAYMODE) $('mleft').textContent = 'each clip plays when you reach it · scroll for the next';
 render(); scrubLoop();
 }
 </script>
