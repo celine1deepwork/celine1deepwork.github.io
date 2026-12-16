@@ -199,6 +199,10 @@ a{color:inherit}
 .ov .row>div:last-child{--k:clamp(0,(var(--t,0) - .4) * 6,1)}
 .ov>div:last-child{--k:clamp(0,(var(--t,0) - .52) * 8,1)}
 .ov li{--k:clamp(0,(var(--t,0) - .56 - var(--j,0) * .035) * 8,1)}
+.tap{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:6;display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 22px 0 14px;border:0;border-radius:999px;background:#f2f4f6;color:#0b0d0f;font:700 16px var(--h);box-shadow:0 12px 40px -8px #000c;cursor:pointer}
+.tap[hidden]{display:none}
+.tap .tri2{width:30px;height:30px;border-radius:50%;background:#e8251a;display:grid;place-items:center}.tap .tri2::after{content:"";border-left:10px solid #fff;border-top:6px solid transparent;border-bottom:6px solid transparent;margin-left:3px}
+.tap:focus-visible{outline:3px solid #e8251a;outline-offset:3px}
 /* title cards */
 .card{position:absolute;inset:0;z-index:4;background:#0b0d0f;display:grid;align-content:center;padding:clamp(18px,4vw,56px);clip-path:inset(0 0 calc(var(--wipe,0) * 100%) 0)}
 .card .yr{font:800 clamp(64px,13vw,190px)/.82 var(--h);letter-spacing:-.06em;color:#1f2429;position:absolute;right:clamp(10px,3vw,40px);bottom:clamp(6px,2vw,24px);transform:translateX(calc((1 - var(--cin,1)) * 80px))}
@@ -232,6 +236,7 @@ a{color:inherit}
         <video data-k="aiesec" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/aiesec.mp4"></video>
         <video data-k="lely" muted playsinline webkit-playsinline disablepictureinpicture preload="metadata" src="media/lely.mp4"></video>
         <div class="shade"></div>
+        <button class="tap" id="tapPlay" type="button" hidden><span class="tri2"></span>Tap to play</button>
         <div class="vh"><h2><b id="vtitle"></b></h2><span class="tagx" id="vtag"></span></div>
         <div class="card" id="card"><div class="yr" id="cyr"></div><div class="ct" id="cct"></div><h2 id="ch"></h2><p id="cp"></p></div>
       </div>
@@ -377,7 +382,24 @@ const span = {}; B.forEach(b => { const r = span[b.s] || (span[b.s] = {a:b.a, z:
 
 /* ---------- elements ---------- */
 const film = $('film'), screen = $('screen'), card = $('card'), ov = $('ov'), win = film.querySelector('.win');
-const vids = {}; screen.querySelectorAll('video').forEach(v => vids[v.dataset.k] = {v, cur:0, target:0});
+const vids = {}; screen.querySelectorAll('video').forEach(v => { v.muted = true; v.defaultMuted = true; v.playsInline = true; v.setAttribute('playsinline',''); vids[v.dataset.k] = {v, cur:0, target:0, tried:0}; });
+const tap = $('tapPlay');
+const needTap = on => { tap.hidden = !on; };
+Object.values(vids).forEach(o => o.v.addEventListener('playing', () => needTap(false)));
+// A phone may refuse to start video without a tap (e.g. iPhone Low Power Mode, data saver).
+// One real tap unlocks every clip, so later chapters play on their own.
+let unlocked = false;
+function unlockAll(){
+  if (unlocked || !PLAYMODE) return; unlocked = true;
+  Object.values(vids).forEach(o => { const p = o.v.play(); if (p) p.then(() => { if (!(B[beatNow] && B[beatNow].t === 'vid' && B[beatNow].k === o.v.dataset.k)) o.v.pause(); }).catch(() => { unlocked = false; }); });
+}
+function tryPlay(o){
+  const now = performance.now(); if (now - o.tried < 900) return; o.tried = now;
+  const p = o.v.play(); if (p) p.then(() => needTap(false)).catch(() => needTap(true));
+  setTimeout(() => { if (o.v.paused && !o.v.ended && B[beatNow] && B[beatNow].t === 'vid' && vids[B[beatNow].k] === o) needTap(true); }, 1200);
+}
+tap.addEventListener('click', () => { unlocked = false; unlockAll(); const o = vids[activeVid]; o.tried = 0; const p = o.v.play(); if (p) p.then(() => needTap(false)).catch(() => {}); });
+addEventListener('click', unlockAll, {capture:true}); addEventListener('touchend', unlockAll, {capture:true, passive:true});
 const dur = o => o.v.duration || 10;
 film.style.height = `${(TOTAL + 1) * 100}vh`;
 $('track').innerHTML = B.map(b => `<i class="${b.t === 'card' ? 'c' : ''}" style="--w:${b.len}"><b></b></i>`).join('');
@@ -437,9 +459,10 @@ function render(){
   let vq = q;                                     // progress that drives the overlays
   if (PLAYMODE) {
     if (b.t === 'vid') {
-      if (o.v.paused && !o.v.ended) { const p = o.v.play(); if (p) p.catch(() => {}); }
-      vq = clamp(o.v.currentTime / dur(o));
+      if (o.v.paused && !o.v.ended) tryPlay(o);
+      vq = o.v.paused && !o.v.ended ? q : clamp(o.v.currentTime / dur(o));   // blocked clip: text follows the scroll
     } else {
+      needTap(false);
       if (!o.v.paused) o.v.pause();
       if (vb.a > b.a && o.v.currentTime > .05 && !o.v.seeking) o.v.currentTime = 0;   // rewind the next clip while its title card shows
     }
@@ -521,8 +544,8 @@ function autoLoop(t){
     if (b.t === 'card') { pos += dt / b.sec * b.len; }
     else {
       const o = vids[b.k], v = o.v;
-      if (v.paused && v.currentTime < dur(o) - .06) { o.cur = v.currentTime; v.play().catch(() => {}); }
-      const tNow = v.readyState >= 2 ? v.currentTime : (o.cur + dt);
+      if (v.paused && v.currentTime < dur(o) - .06) tryPlay(o);
+      const tNow = (v.readyState >= 2 && !v.paused) ? v.currentTime : (o.cur + dt);   // a blocked clip still advances the story
       if (v.ended || tNow >= dur(o) - .05) { v.pause(); pos = b.a + b.len + .001; }
       else pos = b.a + clamp(tNow / dur(o)) * b.len;
       o.cur = tNow;
@@ -531,8 +554,8 @@ function autoLoop(t){
   scrollTo(0, yFor(pos)); render();
   requestAnimationFrame(autoLoop);
 }
-pp.addEventListener('click', () => auto.on ? stopAuto() : startAuto());
-heroPlay.addEventListener('click', () => auto.on ? stopAuto() : startAuto());
+pp.addEventListener('click', () => { unlockAll(); auto.on ? stopAuto() : startAuto(); });
+heroPlay.addEventListener('click', () => { unlockAll(); auto.on ? stopAuto() : startAuto(); });
 // any manual scrolling takes the wheel back from autoplay
 const userAct = e => { if (e.target.closest && e.target.closest('button')) return; if (e.type === 'keydown' && (e.target.closest('button,a') || !['ArrowDown','ArrowUp','PageDown','PageUp',' ','Home','End'].includes(e.key))) return; stopAuto(); };
 addEventListener('wheel', userAct, {passive:true}); addEventListener('touchstart', userAct, {passive:true}); addEventListener('keydown', userAct);
